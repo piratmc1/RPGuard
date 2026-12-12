@@ -4,3 +4,11 @@ main: com.date44.rPGuard.RPGuard
 api-version: '26.2'
 load: POSTWORLD
 depend: [MCore]
+
+permissions:
+  rpguard.build:
+    default: false
+  rpguard.mine:
+    default: false
+  rpguard.mine.permanent:
+    default: false

@@ -59,7 +59,9 @@ public final class RPGuard extends JavaPlugin implements Listener {
     public void onBlockBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
         if (!core.permissions().has(player, MINE)) { event.setCancelled(true); return; }
+        logger.info("Player " + player.getName() + " broke block at " + event.getBlock().getWorld().getName() + " (" + event.getBlock().getX() + ", " + event.getBlock().getY() + ", " + event.getBlock().getZ() + ")");
         if (core.permissions().has(player, PERMANENT_MINE)) return;
+        logger.info("Scheduling block restore in " + restoreSeconds + " seconds.");
         Block block = event.getBlock();
         try {
             core.database().update("INSERT INTO rpguard_block_changes (world_id, x, y, z, original_data, restore_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(world_id, x, y, z) DO NOTHING", statement -> {
@@ -77,6 +79,7 @@ public final class RPGuard extends JavaPlugin implements Listener {
                     int x = results.getInt("x"), y = results.getInt("y"), z = results.getInt("z");
                     if (world == null || !world.isChunkLoaded(x >> 4, z >> 4)) continue;
                     Block block = world.getBlockAt(x, y, z);
+                    logger.info("Restoring block at " + world.getName() + " (" + x + ", " + y + ", " + z + ")");
                     if (block.getType().isAir()) block.setBlockData(Bukkit.createBlockData(results.getString("original_data")), false);
                     core.database().update("DELETE FROM rpguard_block_changes WHERE id = ?", statement -> statement.setLong(1, id));
                 }
