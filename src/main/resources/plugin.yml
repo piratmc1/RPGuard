@@ -1,7 +1,7 @@
 name: RPGuard
 version: '${version}'
 main: com.date44.rPGuard.RPGuard
-api-version: '26.2'
+api-version: '26.3'
 load: POSTWORLD
 depend: [MCore]
 
