@@ -12,8 +12,14 @@ The plugin helps server administrators control block placement and breaking whil
 - **Permanent Block Breaking** — Players with the appropriate permission can break blocks without restoration.
 - **Explosion Protection** — Prevents explosions from destroying blocks, including explosions caused by TNT and hostile mobs.
 - **Fire Protection** — Prevents fire from burning blocks.
-- **SQLite Storage** — Stores pending block restorations in a database.
+- **Shared SQLite Storage** — Stores pending block restorations in MCore's shared database (`plugins/MCore/mcore.db`).
 - **Configurable Settings** — Customize restoration delays and processing options.
+
+## Requirements
+
+- Paper server compatible with plugin API `26.3`.
+- Java 25.
+- MCore installed and enabled before RPGuard.
 
 ## Permissions
 
@@ -25,21 +31,48 @@ The plugin helps server administrators control block placement and breaking whil
 
 ## Configuration
 
-RPGuard provides configuration options for block restoration, including the restoration delay and batch processing size.
+```yaml
+# Delay in seconds before a broken block is restored.
+restore-seconds: 300
+
+# Number of blocks processed per restoration check.
+batch-size: 100
+```
+
+- `restore-seconds` — delay in seconds before a broken block is restored.
+- `batch-size` — maximum number of block changes processed per restoration check.
+
+## Storage
+
+RPGuard does not create its own database. All pending block restorations are stored through MCore in the shared SQLite database (`plugins/MCore/mcore.db`), in the `rpguard_block_changes` table. If a world or chunk is not loaded when a block is due, the record stays in the database and is processed on a later check.
 
 ## Compatibility
 
 - Minecraft server software: Paper
 - Platform: Bukkit / Paper plugin API
-- Storage: SQLite
+- Storage: SQLite via MCore
+- Developed primarily for the Minecraft and Paper version used by the PiratMC server. Compatibility with other versions is not guaranteed, but contributions and community testing are welcome.
 
 ## Purpose
 
 RPGuard is designed for servers that need controlled world modification without losing the original map. It can be useful for adventure maps, protected public areas, resource zones, and other server environments where blocks should return to their original state after being mined.
 
-## Compatibility
+## Build
 
-RPGuard is developed primarily for the Minecraft and Paper version used by the PiratMC server. Compatibility with other versions is not guaranteed, but contributions and community testing are welcome.
+Java 25 and Gradle are required. MCore is a separate repository; clone both projects side by side and build MCore first, then RPGuard:
+
+```bash
+git clone https://github.com/piratmc1/MCore.git
+git clone <RPGuard-repository-URL>
+
+cd MCore
+gradle build
+
+cd ../RPGuard
+gradle build
+```
+
+The RPGuard JAR is created in `build/libs/`. Install both the MCore JAR and the RPGuard JAR on your server.
 
 ## License
 
