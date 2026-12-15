@@ -1,3 +1,5 @@
-
+# Delay in seconds before a broken block is restored.
 restore-seconds: 300
+
+# Number of blocks processed per restoration check.
 batch-size: 100

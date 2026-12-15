@@ -8,7 +8,7 @@ gradle-app.setting
 # Avoid ignoring Gradle wrapper jar file (.jar files are usually ignored)
 !gradle-wrapper.jar
 
-# Avoid ignore Gradle wrapper properties
+# Avoid ignoring Gradle wrapper properties
 !gradle-wrapper.properties
 
 # Cache of project
@@ -19,3 +19,4 @@ gradle-app.setting
 .project
 # JDT-specific (Eclipse Java Development Tools)
 .classpath
+

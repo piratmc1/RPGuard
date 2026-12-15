@@ -8,20 +8,55 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockBurnEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
-import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.UUID;
 
 public final class RPGuard extends JavaPlugin implements Listener {
-    private static final String BUILD = "rpguard.build";
-    private static final String MINE = "rpguard.mine";
-    private static final String PERMANENT_MINE = "rpguard.mine.permanent";
+    private static final String PERMISSION_BUILD = "rpguard.build";
+    private static final String PERMISSION_MINE = "rpguard.mine";
+    private static final String PERMISSION_PERMANENT_MINE = "rpguard.mine.permanent";
+
+    private static final long DEFAULT_RESTORE_SECONDS = 300;
+    private static final int DEFAULT_BATCH_SIZE = 100;
+    private static final long RESTORE_CHECK_INTERVAL_TICKS = 20L;
+
+    private static final String CREATE_TABLE_SQL = """
+            CREATE TABLE IF NOT EXISTS rpguard_block_changes (
+                id INTEGER PRIMARY KEY,
+                world_id TEXT NOT NULL,
+                x INTEGER NOT NULL,
+                y INTEGER NOT NULL,
+                z INTEGER NOT NULL,
+                original_data TEXT NOT NULL,
+                restore_at INTEGER NOT NULL,
+                UNIQUE(world_id, x, y, z)
+            )
+            """;
+    private static final String CREATE_INDEX_SQL =
+            "CREATE INDEX IF NOT EXISTS idx_rpguard_restore_at ON rpguard_block_changes(restore_at)";
+    private static final String INSERT_BLOCK_CHANGE_SQL = """
+            INSERT INTO rpguard_block_changes (world_id, x, y, z, original_data, restore_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(world_id, x, y, z) DO NOTHING
+            """;
+    private static final String SELECT_DUE_BLOCKS_SQL = """
+            SELECT id, world_id, x, y, z, original_data
+            FROM rpguard_block_changes
+            WHERE restore_at <= ?
+            ORDER BY restore_at
+            LIMIT ?
+            """;
+    private static final String DELETE_BLOCK_CHANGE_SQL =
+            "DELETE FROM rpguard_block_changes WHERE id = ?";
+
     private MCore core;
     private long restoreSeconds;
     private int batchSize;
@@ -29,30 +64,53 @@ public final class RPGuard extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         if (!(Bukkit.getPluginManager().getPlugin("MCore") instanceof MCore mCore)) {
-            getLogger().severe("MCore is required for RPGuard.");
-            Bukkit.getPluginManager().disablePlugin(this);
+            disableWithError("MCore is required for RPGuard.");
             return;
         }
         core = mCore;
+
         saveDefaultConfig();
-        restoreSeconds = getConfig().getLong("restore-seconds", 300);
-        batchSize = getConfig().getInt("batch-size", 100);
-        try {
-            core.permissions().register(this, BUILD, MINE, PERMANENT_MINE);
-            core.database().execute("CREATE TABLE IF NOT EXISTS rpguard_block_changes (id INTEGER PRIMARY KEY, world_id TEXT NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL, original_data TEXT NOT NULL, restore_at INTEGER NOT NULL, UNIQUE(world_id, x, y, z))");
-            core.database().execute("CREATE INDEX IF NOT EXISTS idx_rpguard_restore_at ON rpguard_block_changes(restore_at)");
-        } catch (SQLException exception) {
-            getLogger().severe("Could not initialize MCore storage: " + exception.getMessage());
-            Bukkit.getPluginManager().disablePlugin(this);
+        restoreSeconds = getConfig().getLong("restore-seconds", DEFAULT_RESTORE_SECONDS);
+        batchSize = getConfig().getInt("batch-size", DEFAULT_BATCH_SIZE);
+
+        if (!initializeStorage()) {
             return;
         }
+
         Bukkit.getPluginManager().registerEvents(this, this);
-        Bukkit.getScheduler().runTaskTimer(this, this::restoreDueBlocks, 20L, 20L);
+        Bukkit.getScheduler().runTaskTimer(
+                this,
+                this::restoreDueBlocks,
+                RESTORE_CHECK_INTERVAL_TICKS,
+                RESTORE_CHECK_INTERVAL_TICKS);
+    }
+
+    private boolean initializeStorage() {
+        try {
+            core.permissions().register(
+                    this,
+                    PERMISSION_BUILD,
+                    PERMISSION_MINE,
+                    PERMISSION_PERMANENT_MINE);
+            core.database().execute(CREATE_TABLE_SQL);
+            core.database().execute(CREATE_INDEX_SQL);
+            return true;
+        } catch (SQLException exception) {
+            disableWithError("Could not initialize MCore storage: " + exception.getMessage());
+            return false;
+        }
+    }
+
+    private void disableWithError(String message) {
+        getLogger().severe(message);
+        Bukkit.getPluginManager().disablePlugin(this);
     }
 
     @EventHandler
     public void onBlockPlace(BlockPlaceEvent event) {
-        if (!core.permissions().has(event.getPlayer(), BUILD)) event.setCancelled(true);
+        if (!core.permissions().has(event.getPlayer(), PERMISSION_BUILD)) {
+            event.setCancelled(true);
+        }
     }
 
     @EventHandler
@@ -73,46 +131,76 @@ public final class RPGuard extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onBlockBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
-        if (!core.permissions().has(player, MINE)) {
+        if (!core.permissions().has(player, PERMISSION_MINE)) {
             event.setCancelled(true);
             return;
         }
-        if (core.permissions().has(player, PERMANENT_MINE)) return;
+        if (core.permissions().has(player, PERMISSION_PERMANENT_MINE)) {
+            return;
+        }
+
         Block block = event.getBlock();
         try {
-            core.database().update("INSERT INTO rpguard_block_changes (world_id, x, y, z, original_data, restore_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(world_id, x, y, z) DO NOTHING", statement -> {
-                statement.setString(1, block.getWorld().getUID().toString());
-                statement.setInt(2, block.getX());
-                statement.setInt(3, block.getY());
-                statement.setInt(4, block.getZ());
-                statement.setString(5, block.getBlockData().getAsString());
-                statement.setLong(6, System.currentTimeMillis() / 1000 + restoreSeconds);
-            });
+            saveBlockChange(block);
         } catch (SQLException exception) {
             event.setCancelled(true);
             getLogger().severe("Could not save block change: " + exception.getMessage());
         }
     }
 
+    private void saveBlockChange(Block block) throws SQLException {
+        core.database().update(INSERT_BLOCK_CHANGE_SQL, statement -> {
+            statement.setString(1, block.getWorld().getUID().toString());
+            statement.setInt(2, block.getX());
+            statement.setInt(3, block.getY());
+            statement.setInt(4, block.getZ());
+            statement.setString(5, block.getBlockData().getAsString());
+            statement.setLong(6, currentTimeSeconds() + restoreSeconds);
+        });
+    }
+
     private void restoreDueBlocks() {
         try {
-            core.database().query("SELECT id, world_id, x, y, z, original_data FROM rpguard_block_changes WHERE restore_at <= ? ORDER BY restore_at LIMIT ?", statement -> {
-                statement.setLong(1, System.currentTimeMillis() / 1000);
-                statement.setInt(2, batchSize);
-            }, results -> {
-                while (results.next()) {
-                    long id = results.getLong("id");
-                    World world = Bukkit.getWorld(UUID.fromString(results.getString("world_id")));
-                    int x = results.getInt("x"), y = results.getInt("y"), z = results.getInt("z");
-                    if (world == null || !world.isChunkLoaded(x >> 4, z >> 4)) continue;
-                    Block block = world.getBlockAt(x, y, z);
-                    if (block.getType().isAir())
-                        block.setBlockData(Bukkit.createBlockData(results.getString("original_data")), false);
-                    core.database().update("DELETE FROM rpguard_block_changes WHERE id = ?", statement -> statement.setLong(1, id));
-                }
-            });
+            core.database().query(
+                    SELECT_DUE_BLOCKS_SQL,
+                    statement -> {
+                        statement.setLong(1, currentTimeSeconds());
+                        statement.setInt(2, batchSize);
+                    },
+                    this::restoreBlocks);
         } catch (SQLException exception) {
             getLogger().severe("Restore error: " + exception.getMessage());
         }
+    }
+
+    private void restoreBlocks(ResultSet results) throws SQLException {
+        while (results.next()) {
+            long id = results.getLong("id");
+            World world = Bukkit.getWorld(UUID.fromString(results.getString("world_id")));
+            int x = results.getInt("x");
+            int y = results.getInt("y");
+            int z = results.getInt("z");
+
+            // Keep the record in the database until the next check if the world or chunk is not loaded.
+            if (world == null || !world.isChunkLoaded(x >> 4, z >> 4)) {
+                continue;
+            }
+
+            Block block = world.getBlockAt(x, y, z);
+            if (block.getType().isAir()) {
+                block.setBlockData(Bukkit.createBlockData(results.getString("original_data")), false);
+            }
+            deleteBlockChange(id);
+        }
+    }
+
+    private void deleteBlockChange(long id) throws SQLException {
+        core.database().update(
+                DELETE_BLOCK_CHANGE_SQL,
+                statement -> statement.setLong(1, id));
+    }
+
+    private static long currentTimeSeconds() {
+        return System.currentTimeMillis() / 1000;
     }
 }
