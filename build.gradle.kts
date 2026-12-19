@@ -9,7 +9,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly("io.papermc.paper:paper-api:26.2.build.+")
+    compileOnly("io.papermc.paper:paper-api:26.3.build.+")
     compileOnly(files("../MCore/build/libs/MCore-1.0.0.jar"))
 }
 
@@ -18,7 +18,7 @@ java {
 }
 
 tasks {
-    runServer { minecraftVersion("26.2"); jvmArgs("-Xms2G", "-Xmx2G") }
+    runServer { minecraftVersion("26.3"); jvmArgs("-Xms2G", "-Xmx2G") }
     processResources {
         val props = mapOf("version" to version)
         filesMatching("plugin.yml") { expand(props) }
