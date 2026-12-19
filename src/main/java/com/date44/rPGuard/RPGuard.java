@@ -131,11 +131,12 @@ public final class RPGuard extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onBlockBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
-        if (!core.permissions().has(player, PERMISSION_MINE)) {
+        MCore.Permissions permissions = core.permissions();
+        if (!permissions.has(player, PERMISSION_MINE)) {
             event.setCancelled(true);
             return;
         }
-        if (core.permissions().has(player, PERMISSION_PERMANENT_MINE)) {
+        if (permissions.has(player, PERMISSION_PERMANENT_MINE)) {
             return;
         }
 
@@ -175,23 +176,31 @@ public final class RPGuard extends JavaPlugin implements Listener {
 
     private void restoreBlocks(ResultSet results) throws SQLException {
         while (results.next()) {
-            long id = results.getLong("id");
-            World world = Bukkit.getWorld(UUID.fromString(results.getString("world_id")));
-            int x = results.getInt("x");
-            int y = results.getInt("y");
-            int z = results.getInt("z");
-
-            // Keep the record in the database until the next check if the world or chunk is not loaded.
-            if (world == null || !world.isChunkLoaded(x >> 4, z >> 4)) {
-                continue;
-            }
-
-            Block block = world.getBlockAt(x, y, z);
-            if (block.getType().isAir()) {
-                block.setBlockData(Bukkit.createBlockData(results.getString("original_data")), false);
-            }
-            deleteBlockChange(id);
+            restoreBlockChange(results);
         }
+    }
+
+    private void restoreBlockChange(ResultSet results) throws SQLException {
+        long id = results.getLong("id");
+        World world = Bukkit.getWorld(UUID.fromString(results.getString("world_id")));
+        int x = results.getInt("x");
+        int y = results.getInt("y");
+        int z = results.getInt("z");
+
+        // Keep the record in the database until the next check if the world or chunk is not loaded.
+        if (world == null || !isChunkLoaded(world, x, z)) {
+            return;
+        }
+
+        Block block = world.getBlockAt(x, y, z);
+        if (block.getType().isAir()) {
+            block.setBlockData(Bukkit.createBlockData(results.getString("original_data")), false);
+        }
+        deleteBlockChange(id);
+    }
+
+    private static boolean isChunkLoaded(World world, int x, int z) {
+        return world.isChunkLoaded(x >> 4, z >> 4);
     }
 
     private void deleteBlockChange(long id) throws SQLException {
